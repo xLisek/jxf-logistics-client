@@ -36,7 +36,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4MTg2RERBRjQ3QTlCNDQKUldSRW0zcjAybTBZeUhHdHp0RWdJRC9zTkpWUnhIcnpUUlJsakxaVkNOZEVGUUdGRjJ0WXdyR28K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNEODRCRTBGOTZDRDQ0NDQKUldSRVJNMldENzZFUGNmci84dG1KRnVmMWdyRUNQWHhIUWwvc1pQVWlXZDBveU11VmVvUE1scjUK",
       "endpoints": [
         "https://github.com/xLisek/jxf-logistics-client/releases/latest/download/latest.json"
       ]
