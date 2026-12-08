@@ -529,7 +529,11 @@ function App() {
             const payload = event.payload;
 
             if (payload?.type === "snapshot") {
-              telemetryRef.current = payload;
+            console.log(
+  "JXF POSITION:",
+  JSON.stringify(payload?.data?.placement, null, 2)
+);
+            telemetryRef.current = payload;
               setTelemetry(payload);
               setTelemetryConnected(true);
               setTelemetryError("");
@@ -656,6 +660,153 @@ function App() {
       active = false;
     };
   }, [ets2Running]);
+
+  /* SYNCHRONIZACJA POZYCJI FLOTY Z SUPABASE */
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    let active = true;
+    let interval: number | undefined;
+    let syncing = false;
+
+    async function startFleetSync() {
+      try {
+        const { data: membership, error: membershipError } =
+          await supabase
+            .from("company_members")
+            .select("company_id")
+            .eq("user_id", userId)
+            .limit(1)
+            .maybeSingle();
+
+        if (membershipError) {
+          throw new Error(
+            `Nie udało się pobrać firmy kierowcy: ${membershipError.message}`
+          );
+        }
+
+        if (!membership?.company_id) {
+          console.warn(
+            "JXF FLEET: konto nie ma przypisanej firmy w company_members."
+          );
+          return;
+        }
+
+        const companyId = membership.company_id;
+
+        async function syncFleetPosition() {
+          if (!active || syncing) return;
+
+          syncing = true;
+
+          try {
+            if (!telemetryConnected || !ets2Running) {
+              const { error } = await supabase
+                .from("fleet_positions")
+                .update({
+                  status: "offline",
+                  speed: 0,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq("user_id", userId);
+
+              if (error) throw error;
+
+              console.info("JXF FLEET: kierowca offline.");
+              return;
+            }
+
+            const currentTelemetry = telemetryRef.current;
+
+            const data =
+              currentTelemetry?.data &&
+              typeof currentTelemetry.data === "object"
+                ? currentTelemetry.data
+                : currentTelemetry;
+
+            const position = data?.placement?.position;
+
+            const x = getNumberOrNull(position?.x);
+            const y = getNumberOrNull(position?.y);
+            const z = getNumberOrNull(position?.z);
+
+            // Brak pola prędkości nie powinien blokować zapisu współrzędnych.
+            const speedMps = getNumberOrNull(data?.speed_mps) ?? 0;
+
+            if (x === null || y === null || z === null) {
+              console.warn(
+                "JXF FLEET: telemetria jest połączona, ale brak współrzędnych placement.position.",
+                data
+              );
+              return;
+            }
+
+            const speedKmh = Math.abs(speedMps * 3.6);
+            const status = speedKmh > 1 ? "in_transit" : "stopped";
+
+            const { error } = await supabase
+              .from("fleet_positions")
+              .upsert(
+                {
+                  user_id: userId,
+                  company_id: companyId,
+                  x,
+                  y,
+                  z,
+                  speed: speedKmh,
+                  status,
+                  updated_at: new Date().toISOString(),
+                },
+                {
+                  onConflict: "user_id",
+                }
+              );
+
+            if (error) {
+              throw new Error(
+                `Supabase odrzucił zapis pozycji: ${error.message}`
+              );
+            }
+
+            console.info("JXF FLEET: pozycja zapisana.", {
+              x,
+              y,
+              z,
+              speed: speedKmh,
+              status,
+            });
+          } catch (error) {
+            console.error("JXF FLEET: błąd synchronizacji pozycji:", error);
+          } finally {
+            syncing = false;
+          }
+        }
+
+        if (!active) return;
+
+        await syncFleetPosition();
+
+        if (active) {
+          interval = window.setInterval(() => {
+            void syncFleetPosition();
+          }, 5000);
+        }
+      } catch (error) {
+        console.error("JXF FLEET: nie udało się uruchomić synchronizacji:", error);
+      }
+    }
+
+    void startFleetSync();
+
+    return () => {
+      active = false;
+
+      if (interval !== undefined) {
+        window.clearInterval(interval);
+      }
+    };
+  }, [session?.user?.id, telemetryConnected, ets2Running]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -786,17 +937,21 @@ function App() {
       await availableUpdate.downloadAndInstall();
       setUpdateMessage("Aktualizacja została zainstalowana. Ponowne uruchamianie aplikacji...");
       await relaunch();
-    } catch (error) {
-      console.error("Błąd instalowania aktualizacji:", error);
-      setUpdateError(
-        error instanceof Error
-          ? error.message
-          : "Nie udało się zainstalować aktualizacji."
-      );
-      setUpdateMessage("Instalowanie aktualizacji nie powiodło się.");
-    } finally {
-      setUpdateInstalling(false);
-    }
+  } catch (error) {
+  console.error("Błąd instalowania aktualizacji:", error);
+
+  const errorDetails =
+    error instanceof Error
+      ? `${error.name}: ${error.message}`
+      : typeof error === "string"
+        ? error
+        : JSON.stringify(error) ?? String(error);
+
+  setUpdateError(errorDetails);
+  setUpdateMessage("Instalowanie aktualizacji nie powiodło się.");
+} finally {
+  setUpdateInstalling(false);
+}
   }
 
   if (loading) {
