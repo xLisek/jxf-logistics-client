@@ -701,6 +701,12 @@ function App() {
           syncing = true;
 
           try {
+            console.log("JXF FLEET DIAGNOSTYKA:", {
+  telemetryConnected,
+  ets2Running,
+  speedMps: telemetryRef.current?.data?.speed_mps,
+  telemetryType: telemetryRef.current?.type,
+});
             if (!telemetryConnected || !ets2Running) {
               const { error } = await supabase
                 .from("fleet_positions")
