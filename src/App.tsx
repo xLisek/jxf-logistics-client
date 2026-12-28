@@ -200,6 +200,7 @@ function App() {
   const telemetryRef = useRef<Telemetry | null>(null);
   const processedDeliveryKeys = useRef<Set<string>>(new Set());
   const processingDeliveryKeys = useRef<Set<string>>(new Set());
+  const registeredTruckKeys = useRef<Set<string>>(new Set());
 
   function navigateTo(page: string, targetId?: string) {
     setActivePage(page);
@@ -813,6 +814,114 @@ function App() {
       }
     };
   }, [session?.user?.id, telemetryConnected, ets2Running]);
+
+  /* AUTOMATYCZNE ROZPOZNAWANIE POJAZDU */
+  useEffect(() => {
+    const userId = session?.user?.id;
+
+    if (!userId || !telemetryConnected || !ets2Running || !telemetry) {
+      return;
+    }
+
+    const snapshotData =
+      telemetry?.data && typeof telemetry.data === "object"
+        ? telemetry.data
+        : telemetry;
+
+    const truckSpec = telemetry?.truck_spec ?? snapshotData?.truck_spec;
+    const brand = typeof truckSpec?.brand === "string" ? truckSpec.brand.trim() : "";
+    const truckId = typeof truckSpec?.id === "string" ? truckSpec.id : "";
+
+    let model = typeof truckSpec?.name === "string" ? truckSpec.name.trim() : "";
+
+    if (truckId === "vehicle.scania.r_2016") {
+      model = "R 2016";
+    }
+
+    if (!brand || !model) return;
+
+    const registrationKey = `${userId}:${truckId || brand + ":" + model}`;
+
+    if (registeredTruckKeys.current.has(registrationKey)) return;
+    registeredTruckKeys.current.add(registrationKey);
+
+    async function registerTruck() {
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
+
+        if (authError) throw authError;
+        if (!user) throw new Error("Brak zalogowanego użytkownika.");
+
+        const { data: membership, error: membershipError } = await supabase
+          .from("company_members")
+          .select("company_id")
+          .eq("user_id", user.id)
+          .limit(1)
+          .maybeSingle();
+
+        if (membershipError) throw membershipError;
+        if (!membership?.company_id) {
+          throw new Error("Nie znaleziono przypisania do firmy.");
+        }
+
+        const { data: existingTruck, error: existingError } = await supabase
+          .from("vehicles")
+          .select("id")
+          .eq("company_id", membership.company_id)
+          .eq("driver_id", user.id)
+          .eq("brand", brand)
+          .eq("model", model)
+          .limit(1)
+          .maybeSingle();
+
+        if (existingError) throw existingError;
+
+        if (existingTruck) {
+          console.info("JXF VEHICLE: pojazd już istnieje we flocie.");
+          return;
+        }
+
+        const odometer =
+          typeof snapshotData?.odometer_km === "number" &&
+          Number.isFinite(snapshotData.odometer_km)
+            ? Math.max(0, Math.round(snapshotData.odometer_km))
+            : 0;
+
+        const driverName =
+          driverProfile?.display_name || user.email || "Kierowca";
+
+        const { error: insertError } = await supabase
+          .from("vehicles")
+          .insert({
+            company_id: membership.company_id,
+            type: "truck",
+            brand,
+            model,
+            registration: null,
+            mileage: odometer,
+            status: "on_route",
+            driver_id: user.id,
+            driver: driverName,
+          });
+
+        if (insertError) throw insertError;
+
+        console.info("JXF VEHICLE: dodano nowy pojazd do floty.", {
+          brand,
+          model,
+          mileage: odometer,
+        });
+      } catch (error) {
+        registeredTruckKeys.current.delete(registrationKey);
+        console.error("JXF VEHICLE: błąd rejestracji pojazdu:", error);
+      }
+    }
+
+    void registerTruck();
+  }, [session?.user?.id, telemetry, telemetryConnected, ets2Running]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
